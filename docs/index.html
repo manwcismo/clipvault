@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipVault — clipboard history demo</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;background:#0f1115;color:#e8eaf0}
+textarea,input[type=text]{width:100%;padding:.7rem;border-radius:8px;border:1px solid #4a5568;background:#1a202c;color:#fff;box-sizing:border-box}
+button{background:#2b6cb0;color:#fff;border:0;border-radius:8px;padding:.55rem 1rem;cursor:pointer;margin:.4rem .3rem .4rem 0}
+.item{padding:.7rem;border:1px solid #2d3748;border-radius:10px;margin:.5rem 0;background:#171b22}
+.item .txt{white-space:pre-wrap;word-break:break-word}
+.meta{color:#718096;font-size:.85em}
+</style></head><body>
+<h1>📋 ClipVault</h1>
+<p>Clipboard history in your browser: capture, search, pin, copy back.
+Data stays in this page (localStorage). The CLI version does the same on your desktop.</p>
+<button id="capture">📥 Capture current clipboard</button>
+<span id="msg" class="meta"></span>
+<textarea id="manual" rows="2" placeholder="…or paste / type text here and add it manually"></textarea>
+<button id="add">Add to history</button>
+<p><input type="text" id="q" placeholder="Search history…"></p>
+<div id="list"></div>
+<script>
+const $=id=>document.getElementById(id);
+let items=JSON.parse(localStorage.getItem("clipvault")||"[]");
+function save(){localStorage.setItem("clipvault",JSON.stringify(items));render()}
+function add(text){
+  text=text.trim();if(!text)return;
+  const old=items.find(i=>i.text===text);
+  if(old){old.ts=Date.now();items=[old,...items.filter(i=>i!==old)]}
+  else items.unshift({id:Math.random().toString(16).slice(2,10),text,pinned:false,ts:Date.now()});
+  save();
+}
+$("capture").onclick=async()=>{
+  try{add(await navigator.clipboard.readText());$("msg").textContent="captured ✓"}
+  catch(e){$("msg").textContent="Browser blocked clipboard read — paste manually below."}
+};
+$("add").onclick=()=>{add($("manual").value);$("manual").value=""};
+$("q").oninput=render;
+function render(){
+  const q=$("q").value.toLowerCase();
+  const shown=items.filter(i=>i.text.toLowerCase().includes(q))
+    .sort((a,b)=>(b.pinned-a.pinned)||(b.ts-a.ts));
+  $("list").innerHTML=shown.length?shown.map(i=>
+    "<div class='item'><div class='txt'>"+i.text.replace(/</g,"&lt;")+"</div>"+
+    "<div class='meta'>"+new Date(i.ts).toLocaleString()+"</div>"+
+    "<button onclick=\"copyItem('"+i.id+"')\">Copy</button>"+
+    "<button onclick=\"pinItem('"+i.id+"')\">"+(i.pinned?"📌 Unpin":"Pin")+"</button>"+
+    "<button onclick=\"delItem('"+i.id+"')\">Delete</button></div>").join("")
+    :"<p class='meta'>Nothing here yet.</p>";
+}
+window.copyItem=id=>navigator.clipboard.writeText(items.find(i=>i.id===id).text);
+window.pinItem=id=>{const i=items.find(x=>x.id===id);i.pinned=!i.pinned;save()};
+window.delItem=id=>{items=items.filter(i=>i.id!==id);save()};
+if(!items.length){items=[
+ {id:"demo1",text:"Welcome to ClipVault — pin me!",pinned:true,ts:Date.now()},
+ {id:"demo2",text:"https://github.com/manwcismo/clipvault",pinned:false,ts:Date.now()-60000}];save()}
+render();
+</script></body></html>
