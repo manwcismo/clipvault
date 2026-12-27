@@ -21,13 +21,21 @@ Data stays in this page (localStorage). The CLI version does the same on your de
 <div id="list"></div>
 <script>
 const $=id=>document.getElementById(id);
-let items=JSON.parse(localStorage.getItem("clipvault")||"[]");
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+let items=[];
+try{const raw=JSON.parse(localStorage.getItem("clipvault")||"[]");
+  if(Array.isArray(raw))items=raw.filter(i=>i&&typeof i.text==="string"&&i.text.trim())
+    .map(i=>({id:String(i.id||Math.random().toString(16).slice(2,10)),text:i.text,pinned:!!i.pinned,ts:+i.ts||0}));
+}catch(e){items=[]}
 function save(){localStorage.setItem("clipvault",JSON.stringify(items));render()}
 function add(text){
   text=text.trim();if(!text)return;
   const old=items.find(i=>i.text===text);
   if(old){old.ts=Date.now();items=[old,...items.filter(i=>i!==old)]}
   else items.unshift({id:Math.random().toString(16).slice(2,10),text,pinned:false,ts:Date.now()});
+  // Same cap as the CLI: 500 unpinned, pinned never evicted.
+  const pinned=items.filter(i=>i.pinned),rest=items.filter(i=>!i.pinned);
+  items=[...pinned,...rest.slice(0,500)];
   save();
 }
 $("capture").onclick=async()=>{
@@ -41,16 +49,22 @@ function render(){
   const shown=items.filter(i=>i.text.toLowerCase().includes(q))
     .sort((a,b)=>(b.pinned-a.pinned)||(b.ts-a.ts));
   $("list").innerHTML=shown.length?shown.map(i=>
-    "<div class='item'><div class='txt'>"+i.text.replace(/</g,"&lt;")+"</div>"+
-    "<div class='meta'>"+new Date(i.ts).toLocaleString()+"</div>"+
-    "<button onclick=\"copyItem('"+i.id+"')\">Copy</button>"+
-    "<button onclick=\"pinItem('"+i.id+"')\">"+(i.pinned?"📌 Unpin":"Pin")+"</button>"+
-    "<button onclick=\"delItem('"+i.id+"')\">Delete</button></div>").join("")
+    "<div class='item'><div class='txt'>"+esc(i.text)+"</div>"+
+    "<div class='meta'>"+esc(new Date(i.ts).toLocaleString())+"</div>"+
+    "<button data-act='copy' data-id=\""+esc(i.id)+"\">Copy</button>"+
+    "<button data-act='pin' data-id=\""+esc(i.id)+"\">"+(i.pinned?"📌 Unpin":"Pin")+"</button>"+
+    "<button data-act='del' data-id=\""+esc(i.id)+"\">Delete</button></div>").join("")
     :"<p class='meta'>Nothing here yet.</p>";
 }
-window.copyItem=id=>navigator.clipboard.writeText(items.find(i=>i.id===id).text);
-window.pinItem=id=>{const i=items.find(x=>x.id===id);i.pinned=!i.pinned;save()};
-window.delItem=id=>{items=items.filter(i=>i.id!==id);save()};
+$("list").addEventListener("click",async e=>{
+  const btn=e.target.closest("button[data-act]");if(!btn)return;
+  const item=items.find(x=>x.id===btn.dataset.id);if(!item)return;
+  if(btn.dataset.act==="copy"){
+    try{await navigator.clipboard.writeText(item.text);$("msg").textContent="copied ✓"}
+    catch(err){$("msg").textContent="Browser blocked clipboard write."}
+  }else if(btn.dataset.act==="pin"){item.pinned=!item.pinned;save()}
+  else if(btn.dataset.act==="del"){items=items.filter(i=>i!==item);save()}
+});
 if(!items.length){items=[
  {id:"demo1",text:"Welcome to ClipVault — pin me!",pinned:true,ts:Date.now()},
  {id:"demo2",text:"https://github.com/manwcismo/clipvault",pinned:false,ts:Date.now()-60000}];save()}

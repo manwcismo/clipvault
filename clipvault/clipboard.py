@@ -11,7 +11,10 @@ class ClipboardUnavailable(RuntimeError):
 
 
 def _run(cmd: list[str]) -> str:
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ClipboardUnavailable(f"{cmd[0]} failed: {exc}") from exc
     if out.returncode != 0:
         raise ClipboardUnavailable(f"{cmd[0]} failed: {out.stderr.strip()}")
     return out.stdout
@@ -34,17 +37,25 @@ def get_clipboard() -> str:
 
 
 def set_clipboard(text: str) -> None:
+    """Copy *text* to the system clipboard, or raise ClipboardUnavailable."""
     system = platform.system()
     if system == "Windows":
-        subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Set-Clipboard", "-Value", text], check=True)
-        return
-    if system == "Darwin":
-        subprocess.run(["pbcopy"], input=text, text=True, check=True)
-        return
-    for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"],
-                ["xsel", "--clipboard", "--input"]):
-        if shutil.which(cmd[0]):
-            subprocess.run(cmd, input=text, text=True, check=True)
-            return
-    raise ClipboardUnavailable("no clipboard tool found")
+        cmd, kwargs = (["powershell", "-NoProfile", "-Command",
+                        "Set-Clipboard", "-Value", text], {})
+    elif system == "Darwin":
+        cmd, kwargs = ["pbcopy"], {"input": text}
+    else:
+        cmd, kwargs = None, {"input": text}
+        for candidate in (["wl-copy"], ["xclip", "-selection", "clipboard"],
+                          ["xsel", "--clipboard", "--input"]):
+            if shutil.which(candidate[0]):
+                cmd = candidate
+                break
+        if cmd is None:
+            raise ClipboardUnavailable(
+                "no clipboard tool found "
+                "(install wl-clipboard, xclip or xsel)")
+    try:
+        subprocess.run(cmd, text=True, timeout=10, check=True, **kwargs)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ClipboardUnavailable(f"{cmd[0]} failed: {exc}") from exc

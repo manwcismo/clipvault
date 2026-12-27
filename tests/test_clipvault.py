@@ -1,5 +1,6 @@
 import json
 import tempfile
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -57,6 +58,52 @@ class ClipVaultTest(unittest.TestCase):
     def test_empty_rejected(self):
         with self.assertRaises(ValueError):
             self.vault.add("   ")
+
+    def test_ambiguous_prefix_rejected_exact_id_wins(self):
+        self.store.write_text(json.dumps({"entries": [
+            {"id": "demo0001", "text": "one", "pinned": False, "ts": 2},
+            {"id": "demo0002", "text": "two", "pinned": False, "ts": 1},
+            {"id": "demo", "text": "exact", "pinned": False, "ts": 3},
+        ]}), encoding="utf-8")
+        vault = Vault(self.store)
+        with self.assertRaises(ValueError):
+            vault.delete("demo0")
+        self.assertEqual(vault.get("demo")["text"], "exact")
+        self.assertEqual(vault.delete("demo0001")["text"], "one")
+
+    def test_malformed_entries_normalised_not_crashing(self):
+        self.store.write_text(json.dumps({"entries": [
+            {"id": "x"},
+            {"text": "kept"},
+            "junk",
+            {"id": "y", "text": "also kept", "pinned": True, "ts": "bad"},
+        ]}), encoding="utf-8")
+        vault = Vault(self.store)
+        self.assertEqual([e["text"] for e in vault.list()],
+                         ["also kept", "kept"])
+
+    def test_corrupt_store_backed_up_before_overwrite(self):
+        self.store.write_text("not json {", encoding="utf-8")
+        vault = Vault(self.store)
+        vault.add("fresh")
+        backups = list(Path(self.tmp.name).glob("vault.json.corrupt-*.bak"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(encoding="utf-8"), "not json {")
+        self.assertEqual(Vault(self.store).list()[0]["text"], "fresh")
+
+    def test_cli_errors_return_1_without_traceback(self):
+        store = str(self.store)
+        self.assertEqual(main(["--store", store, "pin", "nope123"]), 1)
+        self.assertEqual(main(["--store", store, "add", "   "]), 1)
+        self.assertEqual(main(["--store", store, "delete", ""]), 1)
+
+    def test_cli_copy_uses_clipboard_writer(self):
+        store = str(self.store)
+        entry = self.vault.add("copy me")
+        with mock.patch("clipvault.cli.set_clipboard") as writer:
+            self.assertEqual(
+                main(["--store", store, "copy", entry["id"]]), 0)
+        writer.assert_called_once_with("copy me")
 
     def test_cli_roundtrip(self):
         store = str(self.store)
